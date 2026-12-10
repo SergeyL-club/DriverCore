@@ -1,0 +1,31 @@
+PROPRIETARY SOFTWARE LICENSE — ALL RIGHTS RESERVED
+
+Copyright (c) 2026 Sergey Lapshin. All rights reserved.
+
+1. Ownership
+This software, including its source code, architecture, C-ABI definitions,
+documentation, build scripts, and associated files (collectively, the "Software"),
+is the exclusive intellectual property of Sergey Lapshin (the "Owner").
+
+2. Restrictions
+Except as expressly permitted in Section 3, no person or entity may copy,
+reproduce, clone, fork, redistribute, publish, sublicense, sell, rent, lease,
+modify, or create derivative works from the Software, in whole or in part,
+without a prior written agreement signed by the Owner. Any unauthorized copy
+or distribution of the Software is strictly prohibited and unlawful.
+
+3. Contributor Access
+Authorized contributors granted repository access by the Owner are permitted
+to read, write, modify, and submit changes to the Software solely within the
+official repository designated by the Owner and exclusively for the purpose
+of developing and maintaining the Software for the Owner. All contributions
+and modifications become the sole and exclusive property of the Owner upon
+submission, and no independent license to copy or distribute the Software
+outside the official repository is granted.
+
+4. Disclaimer
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+OWNER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE
+USE OF OR INABILITY TO USE THE SOFTWARE.
