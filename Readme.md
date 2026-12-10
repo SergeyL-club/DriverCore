@@ -21,7 +21,7 @@
 
 ---
 
-## Сборка и тестирование
+## Сборка, запуск и тестирование
 
 Требуется **Zig 0.16.0**.
 
@@ -29,32 +29,23 @@
 # Сборка ядра в ReleaseFast
 zig build -Doptimize=ReleaseFast
 
-# Сборка с указанием корневого пакета по умолчанию
-zig build -Doptimize=ReleaseFast -Dentry="path/to/entry.dll"
+# Сборка и запуск с корневым пакетом (через опцию -Dentry или аргумент после --)
+zig build run -Doptimize=ReleaseFast -Dentry="path/to/entry.dll"
+zig build run -Doptimize=ReleaseFast -- path/to/entry.dll
 
-# Запуск юнит-тестов ядра и SDK
-zig build test
-```
-
----
-
-## Запуск
-
-Хост принимает путь к корневой динамической библиотеке пакета через аргумент командной строки либо через опцию сборки `-Dentry`:
-
-```bash
-# Передача корневого пакета через CLI (имеет приоритет над -Dentry)
+# Прямой запуск собранного бинарника
 ./zig-out/bin/DriverCore.exe path/to/entry.dll
 
-# Или через zig build run
-zig build run -Doptimize=ReleaseFast -- path/to/entry.dll
+# Запуск юнит-тестов ядра и SDK с подробным отчётом
+zig build test --summary all
+zig build test -Doptimize=ReleaseFast --summary all
 ```
 
 ---
 
 ## Контракт внешнего пакета (`sdk`)
 
-Любой внешний модуль собирается как динамическая библиотека (`.dll`) с зависимостью от `sdk/root.zig` и экспортирует следующие C-ABI функции:
+Любой внешний модуль собирается как динамическая библиотека (`.dll`) с зависимостью от `sdk` (через `build.zig.zon` и `b.dependency("driver_core", ...).module("sdk")`) и экспортирует следующие C-ABI функции:
 
 ```zig
 const sdk = @import("sdk");
