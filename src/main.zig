@@ -11,8 +11,8 @@ const Allocator = std.mem.Allocator;
 
 const World = entity_store.World;
 
-const MAX_IMPORTS: usize = 8;
-const MAX_EXPORTS: usize = 8;
+const MAX_IMPORTS: usize = 32;
+const MAX_EXPORTS: usize = 32;
 const MAX_FRAME_DT: f32 = 0.1;
 
 const AppControl = struct {
