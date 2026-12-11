@@ -6,8 +6,10 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 const CommandsApi = sdk.CommandsApi;
+const ComponentID = sdk.ComponentID;
 const EntityID = sdk.EntityID;
 const Layout = sdk.Layout;
+const ResourceID = sdk.ResourceID;
 
 const World = mod.World;
 
@@ -17,11 +19,13 @@ const CommandKind = enum(u8) {
     add_last = 2,
     add = 3,
     remove = 4,
+    remove_resource = 5,
 };
 
 const Command = struct {
     kind: CommandKind,
     entity: EntityID,
+    resource_id: ResourceID,
     name: []u8,
     layout: Layout,
     data: []u8,
@@ -62,6 +66,19 @@ pub const WorldCommands = struct {
             .ctx = self,
             .vtable = &API_VTABLE,
         };
+    }
+
+    /// Ставит удаление глобального ресурса `res_id` в очередь на барьер.
+    pub fn queueRemoveResource(self: *Self, res_id: ResourceID) bool {
+        if (!res_id.isValid()) return false;
+        return self.pushLocked(.{
+            .kind = .remove_resource,
+            .entity = .empty,
+            .resource_id = res_id,
+            .name = &.{},
+            .layout = .from(u0),
+            .data = &.{},
+        });
     }
 
     /// Применяет накопленные команды; `true`, если буфер был не пуст.
@@ -111,6 +128,7 @@ pub const WorldCommands = struct {
         return self.pushLocked(.{
             .kind = .spawn,
             .entity = .empty,
+            .resource_id = .empty,
             .name = &.{},
             .layout = .from(u0),
             .data = &.{},
@@ -122,6 +140,7 @@ pub const WorldCommands = struct {
         return self.pushLocked(.{
             .kind = .destroy,
             .entity = entity,
+            .resource_id = .empty,
             .name = &.{},
             .layout = .from(u0),
             .data = &.{},
@@ -144,6 +163,7 @@ pub const WorldCommands = struct {
         return self.pushLocked(.{
             .kind = .remove,
             .entity = entity,
+            .resource_id = .empty,
             .name = name,
             .layout = .from(u0),
             .data = &.{},
@@ -166,6 +186,7 @@ pub const WorldCommands = struct {
         return self.pushLocked(.{
             .kind = kind,
             .entity = entity,
+            .resource_id = .empty,
             .name = name,
             .layout = layout,
             .data = data,
@@ -202,11 +223,19 @@ fn applyCommand(world: *World, gpa: Allocator, cmd: Command, last_spawned: *?Ent
             const cid = world.registry.getIdByName(cmd.name) orelse return;
             try world.removeComponent(gpa, cmd.entity, cid);
         },
+        .remove_resource => {
+            const comp_id: ComponentID = cmd.resource_id.toComponent();
+            world.removeResource(gpa, comp_id) catch |err| switch (err) {
+                error.ResourceNotFound => return,
+                else => return err,
+            };
+        },
     }
 }
 
-test "WorldCommands: flushes spawn, addLast, remove, and destroy" {
+test "WorldCommands: flushes spawn, addLast, remove, destroy, and removeResource" {
     const Health = extern struct { hp: i32 };
+    const Score = extern struct { points: u32 };
 
     const gpa = std.testing.allocator;
     const io = std.testing.io;
@@ -240,4 +269,12 @@ test "WorldCommands: flushes spawn, addLast, remove, and destroy" {
     try std.testing.expect(api.destroy(spawned));
     _ = try cmds.flush(&world);
     try std.testing.expect(!world.isAlive(spawned));
+
+    const score_id = try world.register(gpa, Score);
+    try world.insertResource(gpa, score_id, Score{ .points = 500 });
+    try std.testing.expect(cmds.queueRemoveResource(.fromComponent(score_id)));
+    try std.testing.expect(world.resources.contains(score_id));
+
+    _ = try cmds.flush(&world);
+    try std.testing.expect(!world.resources.contains(score_id));
 }

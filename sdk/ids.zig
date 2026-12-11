@@ -34,7 +34,7 @@ pub const EntityID = extern struct {
     }
 };
 
-/// Идентификатор зарегистрированного типа компонента или ресурса.
+/// Идентификатор зарегистрированного типа компонента.
 pub const ComponentID = extern struct {
     pub const Self = @This();
 
@@ -65,6 +65,78 @@ pub const ComponentID = extern struct {
     }
 };
 
+/// Нетипизированный идентификатор глобального ресурса мира.
+pub const ResourceID = extern struct {
+    pub const Self = @This();
+
+    /// Значение невалидного идентификатора ресурса.
+    pub const INVALID_ID: u64 = std.math.maxInt(u64);
+
+    /// Числовое значение идентификатора в реестре мира.
+    id: u64,
+
+    /// Пустой невалидный идентификатор ресурса.
+    pub const empty: Self = .{
+        .id = INVALID_ID,
+    };
+
+    /// Создаёт `ResourceID` из целого числа.
+    pub inline fn fromU64(raw: u64) Self {
+        return .{ .id = raw };
+    }
+
+    /// Преобразует `ComponentID` в `ResourceID`.
+    pub inline fn fromComponent(comp_id: ComponentID) Self {
+        return .{ .id = comp_id.id };
+    }
+
+    /// Преобразует `ResourceID` в `ComponentID`.
+    pub inline fn toComponent(self: Self) ComponentID {
+        return .{ .id = self.id };
+    }
+
+    /// Проверяет, что идентификатор валиден.
+    pub inline fn isValid(self: Self) bool {
+        return self.id != INVALID_ID;
+    }
+
+    /// Проверяет равенство двух идентификаторов.
+    pub inline fn eql(self: Self, other: Self) bool {
+        return self.id == other.id;
+    }
+};
+
+/// Типизированный C-ABI хэндл глобального ресурса типа `Target`.
+pub fn ResourceHandle(comptime Target: type) type {
+    _ = Target;
+    return extern struct {
+        pub const Self = @This();
+
+        /// Базовый нетипизированный идентификатор ресурса.
+        raw: ResourceID,
+
+        /// Пустой невалидный хэндл ресурса.
+        pub const empty: Self = .{
+            .raw = .empty,
+        };
+
+        /// Создаёт типизированный хэндл из `ResourceID`.
+        pub inline fn fromRaw(raw: ResourceID) Self {
+            return .{ .raw = raw };
+        }
+
+        /// Проверяет, что хэндл привязан к зарегистрированному ресурсу.
+        pub inline fn isValid(self: Self) bool {
+            return self.raw.isValid();
+        }
+
+        /// Проверяет совпадение двух хэндлов одного типа.
+        pub inline fn eql(self: Self, other: Self) bool {
+            return self.raw.eql(other.raw);
+        }
+    };
+}
+
 test "EntityID: validity, equality, and u64 packing" {
     const empty: EntityID = .empty;
     try std.testing.expect(!empty.isValid());
@@ -91,4 +163,23 @@ test "ComponentID: validity, conversion, and equality" {
     try std.testing.expectEqual(@as(u64, 7), c1.id);
     try std.testing.expect(c1.eql(c2));
     try std.testing.expect(!c1.eql(c3));
+}
+
+test "ResourceID and ResourceHandle: validity, conversion, and equality" {
+    const CameraState = extern struct { fov: f32 };
+
+    const empty_id: ResourceID = .empty;
+    try std.testing.expect(!empty_id.isValid());
+
+    const r1: ResourceID = .fromComponent(.fromU64(12));
+    try std.testing.expect(r1.isValid());
+    try std.testing.expectEqual(@as(u64, 12), r1.toComponent().id);
+
+    const h_empty: ResourceHandle(CameraState) = .empty;
+    try std.testing.expect(!h_empty.isValid());
+
+    const h1: ResourceHandle(CameraState) = .fromRaw(r1);
+    const h2: ResourceHandle(CameraState) = .fromRaw(.fromU64(12));
+    try std.testing.expect(h1.isValid());
+    try std.testing.expect(h1.eql(h2));
 }

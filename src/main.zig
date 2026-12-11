@@ -208,6 +208,9 @@ pub fn runHost(gpa: Allocator, io: std.Io, entry_dll: []const u8) !void {
     defer cmds.deinit();
     const cmd_api = cmds.asApi();
 
+    var world_res: entity_store.WorldResources = .init(gpa, io, &world, &cmds);
+    const res_api = world_res.asApi();
+
     var app: AppControl = .{};
 
     const builtins = [_]entity_package.NamedService{
@@ -222,6 +225,10 @@ pub fn runHost(gpa: Allocator, io: std.Io, entry_dll: []const u8) !void {
         .{
             .name = "commands",
             .handle = .{ .ctx = cmd_api.ctx, .vtable = cmd_api.vtable },
+        },
+        .{
+            .name = "resources",
+            .handle = .{ .ctx = res_api.ctx, .vtable = res_api.vtable },
         },
         .{
             .name = "app",

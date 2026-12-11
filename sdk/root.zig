@@ -12,6 +12,8 @@ pub const Mutability = slices.Mutability;
 const ids = @import("ids.zig");
 pub const EntityID = ids.EntityID;
 pub const ComponentID = ids.ComponentID;
+pub const ResourceID = ids.ResourceID;
+pub const ResourceHandle = ids.ResourceHandle;
 
 const package_schema = @import("package_schema.zig");
 pub const ExportSchema = package_schema.ExportSchema;
@@ -54,6 +56,7 @@ pub const QueryView = query_view.QueryView;
 pub const PackagesApi = @import("package_api.zig").PackagesApi;
 pub const CommandsApi = @import("commands.zig").CommandsApi;
 pub const AppApi = @import("app_api.zig").AppApi;
+pub const ResourcesApi = @import("resources_api.zig").ResourcesApi;
 
 test {
     _ = @import("layout.zig");
@@ -66,4 +69,5 @@ test {
     _ = @import("package_api.zig");
     _ = @import("commands.zig");
     _ = @import("app_api.zig");
+    _ = @import("resources_api.zig");
 }

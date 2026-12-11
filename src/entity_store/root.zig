@@ -14,6 +14,7 @@ pub const ArchetypeStore = @import("archetype_store.zig").ArchetypeStore;
 pub const ResourceStore = @import("resource_store.zig").ResourceStore;
 pub const World = @import("world.zig").World;
 pub const WorldCommands = @import("commands.zig").WorldCommands;
+pub const WorldResources = @import("world_resources.zig").WorldResources;
 
 test {
     _ = @import("dynamic_array_pages.zig");
@@ -25,4 +26,5 @@ test {
     _ = @import("resource_store.zig");
     _ = @import("world.zig");
     _ = @import("commands.zig");
+    _ = @import("world_resources.zig");
 }
