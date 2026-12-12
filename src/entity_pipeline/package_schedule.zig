@@ -44,6 +44,7 @@ pub fn collectPackageSchedule(world: *World, gpa: Allocator, pkg_entity: EntityI
             .after_phase = phase.after_phase.atSlice(),
             .needs_barrier = phase.needs_barrier,
             .owner = pkg_entity,
+            .fixed_hz = phase.fixed_hz,
         });
     }
 

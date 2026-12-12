@@ -708,4 +708,3 @@ test "entity_pipeline: query_callback filters with and without components" {
     try entity_system.destroyPipeline(&world, gpa, pipe);
 }
 
-

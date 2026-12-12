@@ -289,13 +289,16 @@ fn buildGraphSegments(
 }
 
 /// Вычисляет in-degree узла только внутри заданного сегмента.
+/// Возвращает количество входящих рёбер от других узлов ТОГО ЖЕ сегмента.
 fn computeSegmentInDegree(graph: *threads.Graph, node_idx: usize, seg_start: usize, seg_end: usize) u32 {
     var count: u32 = 0;
-    const node = graph.nodes[node_idx];
-    for (graph.edge_targets[node.edge_start..node.edge_end]) |target_idx| {
-        // Считаем только ребра к узлам внутри этого же сегмента
-        if (target_idx >= seg_start and target_idx < seg_end) {
-            count += 1;
+    // Проходим по всем узлам сегмента и проверяем, есть ли у них рёбра к node_idx
+    for (seg_start..seg_end) |src_idx| {
+        const src_node = graph.nodes[src_idx];
+        for (graph.edge_targets[src_node.edge_start..src_node.edge_end]) |target_idx| {
+            if (target_idx == node_idx) {
+                count += 1;
+            }
         }
     }
     return count;
@@ -331,10 +334,26 @@ fn runGraphSegment(
     // Устанавливаем dt для диспетчера (dispatch гарантированно не null в месте вызова)
     dispatch.dt = seg.dt;
 
+    // Вычисляем in-degree для каждого узла сегмента (только внутри сегмента)
+    // и активируем узлы с in-degree == 0
+    // Используем временный массив на стеке (макс 32 узла в сегменте)
+    var local_in_degrees = std.mem.zeroes([32]u32);
+    
+    // Считаем in-degree внутри сегмента для каждого узла
+    for (seg.start_idx..seg.end_idx) |src_idx| {
+        const src_node = graph.nodes[src_idx];
+        for (graph.edge_targets[src_node.edge_start..src_node.edge_end]) |target_idx| {
+            if (target_idx >= seg.start_idx and target_idx < seg.end_idx) {
+                const local_idx = target_idx - seg.start_idx;
+                local_in_degrees[local_idx] += 1;
+            }
+        }
+    }
+
     // Активируем только узлы сегмента, у которых нет зависимостей ВНУТРИ сегмента
     for (seg.start_idx..seg.end_idx) |idx| {
-        const seg_in_degree = computeSegmentInDegree(graph, idx, seg.start_idx, seg.end_idx);
-        if (seg_in_degree == 0) {
+        const local_idx = idx - seg.start_idx;
+        if (local_in_degrees[local_idx] == 0) {
             threads.activateNode(&active, @intCast(idx));
         }
     }
@@ -380,7 +399,8 @@ fn runGraphWithFixedSteps(
     fixed_steps: u32,
     frame_dt: f32,
 ) !void {
-    const segments = buildGraphSegments(graph, node_meta, fixed_dt, fixed_steps, frame_dt);
+    const seg_list = buildGraphSegments(graph, node_meta, fixed_dt, fixed_steps, frame_dt);
+    const segments = seg_list.slice();
 
     for (segments) |seg| {
         var iter: u32 = 0;
@@ -389,6 +409,108 @@ fn runGraphWithFixedSteps(
             // flush после каждой итерации fixed сегмента будет в главном цикле
         }
     }
+}
+
+test "main: runGraphWithFixedSteps executes chain A->B->C in correct order" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+
+    var world: World = try .init(gpa, World.DEFAULT_PAGE_SHIFT);
+    defer world.deinit(gpa);
+
+    const Log = struct {
+        order: std.atomic.Value(u32) = .init(0),
+        a_at: std.atomic.Value(u32) = .init(99),
+        b_at: std.atomic.Value(u32) = .init(99),
+        c_at: std.atomic.Value(u32) = .init(99),
+
+        fn a(_: u32, _: u32, raw: ?*anyopaque) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            const s = self.order.fetchAdd(1, .acq_rel);
+            self.a_at.store(s, .release);
+        }
+        fn b(_: u32, _: u32, raw: ?*anyopaque) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            const s = self.order.fetchAdd(1, .acq_rel);
+            self.b_at.store(s, .release);
+        }
+        fn c(_: u32, _: u32, raw: ?*anyopaque) callconv(.c) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            const s = self.order.fetchAdd(1, .acq_rel);
+            self.c_at.store(s, .release);
+        }
+    };
+
+    const pipe = try entity_system.createPipeline(&world, gpa, "test");
+
+    // 3 фазы с after_phase для порядка A -> B -> C
+    const phase_a = try entity_system.createPhase(&world, gpa, .{
+        .name = "PhaseA",
+        .order = 10,
+    });
+    const phase_b = try entity_system.createPhase(&world, gpa, .{
+        .name = "PhaseB",
+        .order = 20,
+        .after_phase = "PhaseA",
+    });
+    const phase_c = try entity_system.createPhase(&world, gpa, .{
+        .name = "PhaseC",
+        .order = 30,
+        .after_phase = "PhaseB",
+    });
+
+    var log_state: Log = .{};
+
+    const sys_a = try entity_system.createSystem(&world, gpa, .{
+        .name = "sys_a",
+        .phase_name = "PhaseA",
+        .callback = Log.a,
+        .user_ctx = &log_state,
+    });
+    const sys_b = try entity_system.createSystem(&world, gpa, .{
+        .name = "sys_b",
+        .phase_name = "PhaseB",
+        .callback = Log.b,
+        .user_ctx = &log_state,
+    });
+    const sys_c = try entity_system.createSystem(&world, gpa, .{
+        .name = "sys_c",
+        .phase_name = "PhaseC",
+        .callback = Log.c,
+        .user_ctx = &log_state,
+    });
+
+    // Строим план и запускаем через runGraphWithFixedSteps
+    const plan = try entity_pipeline.buildPlan(&world, gpa);
+    try entity_pipeline.attachPlan(&world, gpa, pipe, plan);
+    try entity_pipeline.swapPlan(&world, gpa);
+
+    var tm: threads.ThreadManager = .empty;
+    try tm.init(gpa, io, 2);
+    defer tm.deinit(gpa, io);
+
+    const plan_ref = entity_pipeline.getPlan(&world, pipe) orelse {
+        try std.testing.expect(false);
+        unreachable;
+    };
+
+    // Запускаем один кадр с fixed_steps=0 (только regular)
+    // Это выполнит все 3 фазы по порядку: PhaseA -> PhaseB -> PhaseC
+    try runGraphWithFixedSteps(gpa, io, &tm, plan_ref.graph, plan_ref.dispatch.?, plan_ref.node_meta, 1.0/60.0, 0, 1.0/60.0);
+
+    // Проверяем порядок выполнения: A (0) -> B (1) -> C (2)
+    try std.testing.expectEqual(@as(u32, 0), log_state.a_at.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 1), log_state.b_at.load(.acquire));
+    try std.testing.expectEqual(@as(u32, 2), log_state.c_at.load(.acquire));
+
+    entity_pipeline.deinitPlan(&world, gpa, pipe);
+    try entity_system.destroySystem(&world, gpa, sys_a);
+    try entity_system.destroySystem(&world, gpa, sys_b);
+    try entity_system.destroySystem(&world, gpa, sys_c);
+    try entity_system.destroyPhase(&world, gpa, phase_a);
+    try entity_system.destroyPhase(&world, gpa, phase_b);
+    try entity_system.destroyPhase(&world, gpa, phase_c);
+    try entity_system.destroyPipeline(&world, gpa, pipe);
 }
 
 /// Запускает корневой пакет, его `requires` и крутит кадры до `app.quit()`.
