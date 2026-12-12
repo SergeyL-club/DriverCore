@@ -25,6 +25,17 @@ const PhaseEntry = struct {
     order: i32,
     after_phase: []const u8,
     needs_barrier: bool,
+    fixed_hz: f32,
+};
+
+/// Метаданные узла для поддержки fixed timestep.
+pub const NodeMeta = struct {
+    /// Является ли узел частью fixed-фазы.
+    is_fixed: bool,
+    /// Частота fixed-фазы в Гц (0 для обычных фаз).
+    fixed_hz: f32,
+    /// Имя фазы, к которой принадлежит узел.
+    phase_name: []const u8,
 };
 
 const AccessTrack = struct {
@@ -33,21 +44,45 @@ const AccessTrack = struct {
     readers: std.ArrayListUnmanaged(u32),
 };
 
-/// Собранный план пайплайна: граф и состояние query-систем.
+/// Собранный план пайплайна: граф, состояние query-систем и метаданные узлов для fixed timestep.
 pub const BuiltPlan = struct {
+    pub const Self = @This();
+
     graph: Graph,
-    dispatch: *qd.QueryDispatch,
+    dispatch: ?*qd.QueryDispatch,
+    node_meta: []NodeMeta,
+
+    pub const empty: Self = .{
+        .graph = .{
+            .nodes = &.{},
+            .edge_targets = &.{},
+            .states = &.{},
+        },
+        .dispatch = null,
+        .node_meta = &.{},
+    };
+
+    pub fn deinit(self: *Self, gpa: Allocator) void {
+        self.graph.deinit(gpa);
+        if (self.dispatch) |d| {
+            d.deinit(gpa);
+            gpa.destroy(d);
+        }
+        if (self.node_meta.len != 0) gpa.free(self.node_meta);
+        self.* = .empty;
+    }
 };
+
+
 
 /// Собирает `threads.Graph` из фаз и систем с `PLAN_BACK`.
 pub fn buildGraph(world: *World, gpa: Allocator) !Graph {
     var plan = try buildPlan(world, gpa);
-    plan.dispatch.deinit(gpa);
-    gpa.destroy(plan.dispatch);
+    defer plan.deinit(gpa);
     return plan.graph;
 }
 
-/// Собирает `Graph` и `*QueryDispatch` из фаз и систем с `PLAN_BACK`.
+/// Собирает единый план: граф, диспетчер и метаданные узлов.
 pub fn buildPlan(world: *World, gpa: Allocator) !BuiltPlan {
     var phases: std.ArrayListUnmanaged(PhaseEntry) = .empty;
     defer phases.deinit(gpa);
@@ -68,7 +103,10 @@ pub fn buildPlan(world: *World, gpa: Allocator) !BuiltPlan {
     }
 
     try allocBindingSlots(gpa, world, dispatch, systems.items);
-    return compileOrderedPlan(gpa, world, dispatch, phases.items, ordered, systems.items);
+
+    // Компилируем план с метаданными узлов
+    const plan = try compileOrderedPlanWithMeta(gpa, world, dispatch, phases.items, ordered, systems.items);
+    return plan;
 }
 
 const DEFAULT_PAGE_GRAIN: u32 = 16;
@@ -95,11 +133,13 @@ fn allocBindingSlots(gpa: Allocator, world: *World, dispatch: *qd.QueryDispatch,
     dispatch.bindings = buf;
 }
 
-fn compileOrderedPlan(gpa: Allocator, world: *World, dispatch: *qd.QueryDispatch, phases: []const PhaseEntry, ordered: []const usize, systems: []const *const SystemComp) !BuiltPlan {
+fn compileOrderedPlanWithMeta(gpa: Allocator, world: *World, dispatch: *qd.QueryDispatch, phases: []const PhaseEntry, ordered: []const usize, systems: []const *const SystemComp) !BuiltPlan {
     var nodes: std.ArrayListUnmanaged(NodeDesc) = .empty;
     defer nodes.deinit(gpa);
     var edges: std.ArrayListUnmanaged(Edge) = .empty;
     defer edges.deinit(gpa);
+    var node_meta: std.ArrayListUnmanaged(NodeMeta) = .empty;
+    defer node_meta.deinit(gpa);
 
     var tracks: std.ArrayListUnmanaged(AccessTrack) = .empty;
     defer deinitTracks(gpa, &tracks);
@@ -149,6 +189,13 @@ fn compileOrderedPlan(gpa: Allocator, world: *World, dispatch: *qd.QueryDispatch
                 .worker_index = sys.worker_index,
             });
 
+            // Сохраняем метаданные узла для fixed timestep
+            try node_meta.append(gpa, .{
+                .is_fixed = phase.fixed_hz > 0,
+                .fixed_hz = phase.fixed_hz,
+                .phase_name = phase.name,
+            });
+
             if (prev_barrier) |barrier_idx| {
                 try edges.append(gpa, .{ .before = barrier_idx, .after = node_idx });
             }
@@ -167,6 +214,13 @@ fn compileOrderedPlan(gpa: Allocator, world: *World, dispatch: *qd.QueryDispatch
                 .worker_index = 0,
             });
 
+            // Барьеры не являются fixed
+            try node_meta.append(gpa, .{
+                .is_fixed = false,
+                .fixed_hz = 0,
+                .phase_name = phase.name,
+            });
+
             var i = phase_start;
             while (i != barrier_idx) : (i += 1) {
                 try edges.append(gpa, .{ .before = @intCast(i), .after = barrier_idx });
@@ -182,7 +236,9 @@ fn compileOrderedPlan(gpa: Allocator, world: *World, dispatch: *qd.QueryDispatch
         .edges = edges.items.ptr,
         .edge_count = @intCast(edges.items.len),
     });
-    return .{ .graph = graph, .dispatch = dispatch };
+
+    const meta_slice = try node_meta.toOwnedSlice(gpa);
+    return .{ .graph = graph, .dispatch = dispatch, .node_meta = meta_slice };
 }
 
 fn noopQueryCallback(_: *const sdk.PageBatch) callconv(.c) void {}
@@ -198,16 +254,54 @@ pub fn attachGraph(world: *World, gpa: Allocator, pipeline: EntityID, graph: Gra
     try world.addComponent(gpa, pipeline, graph_id, graph);
 }
 
-/// Вешает `BuiltPlan` (`Graph` + `DispatchPtr`) на сущность пайплайна.
+/// Компонент для хранения плана на пайплайне.
+const PlanComp = struct {
+    pub const Self = @This();
+
+    graph: Graph,
+    node_meta: []NodeMeta,
+
+    pub const empty: Self = .{
+        .graph = .{
+            .nodes = &.{},
+            .edge_targets = &.{},
+            .states = &.{},
+        },
+        .node_meta = &.{},
+    };
+
+    pub fn deinit(self: *Self, gpa: Allocator) void {
+        self.graph.deinit(gpa);
+        if (self.node_meta.len != 0) gpa.free(self.node_meta);
+        self.* = .empty;
+    }
+};
+
+/// Вешает `BuiltPlan` на сущность пайплайна.
 pub fn attachPlan(world: *World, gpa: Allocator, pipeline: EntityID, plan: BuiltPlan) !void {
-    try attachGraph(world, gpa, pipeline, plan.graph);
+    // Регистрируем компонент для хранения графа и метаданных
+    const plan_comp_id = try world.register(gpa, PlanComp);
+    if (world.getComponent(PlanComp, pipeline, plan_comp_id)) |existing| {
+        existing.deinit(gpa);
+        existing.* = .{
+            .graph = plan.graph,
+            .node_meta = plan.node_meta,
+        };
+    } else {
+        try world.addComponent(gpa, pipeline, plan_comp_id, PlanComp{
+            .graph = plan.graph,
+            .node_meta = plan.node_meta,
+        });
+    }
+
+    // Регистрируем DispatchPtr
     const disp_id = try world.register(gpa, qd.DispatchPtr);
     if (world.getComponent(qd.DispatchPtr, pipeline, disp_id)) |existing| {
         existing.deinit(gpa);
         existing.ptr = plan.dispatch;
-        return;
+    } else {
+        try world.addComponent(gpa, pipeline, disp_id, qd.DispatchPtr{ .ptr = plan.dispatch });
     }
-    try world.addComponent(gpa, pipeline, disp_id, qd.DispatchPtr{ .ptr = plan.dispatch });
 }
 
 /// Освобождает `Graph` на сущности пайплайна.
@@ -218,9 +312,13 @@ pub fn deinitGraph(world: *World, gpa: Allocator, pipeline: EntityID) void {
     }
 }
 
-/// Освобождает `Graph` и `DispatchPtr` на сущности пайплайна.
+/// Освобождает `PlanComp` и `DispatchPtr` на сущности пайплайна.
 pub fn deinitPlan(world: *World, gpa: Allocator, pipeline: EntityID) void {
-    deinitGraph(world, gpa, pipeline);
+    const plan_comp_id = world.registry.getIdByName(@typeName(PlanComp)) orelse return;
+    if (world.getComponent(PlanComp, pipeline, plan_comp_id)) |plan| {
+        plan.deinit(gpa);
+    }
+
     const disp_id = world.registry.getIdByName(@typeName(qd.DispatchPtr)) orelse return;
     if (world.getComponent(qd.DispatchPtr, pipeline, disp_id)) |holder| {
         holder.deinit(gpa);
@@ -231,6 +329,27 @@ pub fn deinitPlan(world: *World, gpa: Allocator, pipeline: EntityID) void {
 pub fn swapPlan(world: *World, gpa: Allocator) !void {
     try swapByComponent(world, gpa, PhaseComp, entity_system.destroyPhase);
     try swapByComponent(world, gpa, SystemComp, entity_system.destroySystem);
+}
+
+/// Структура для возврата плана из пайплайна.
+pub const PlanRef = struct {
+    graph: *Graph,
+    dispatch: ?*qd.QueryDispatch,
+    node_meta: []const NodeMeta,
+};
+
+/// Получает план из пайплайна (граф, диспетчер, метаданные узлов).
+pub fn getPlan(world: *World, pipeline: EntityID) ?PlanRef {
+    const plan_comp_id = world.registry.getIdByName(@typeName(PlanComp)) orelse return null;
+    if (world.getComponent(PlanComp, pipeline, plan_comp_id)) |plan| {
+        const disp_id = world.registry.getIdByName(@typeName(qd.DispatchPtr)) orelse return null;
+        var dispatch: ?*qd.QueryDispatch = null;
+        if (world.getComponent(qd.DispatchPtr, pipeline, disp_id)) |holder| {
+            dispatch = holder.ptr;
+        }
+        return .{ .graph = &plan.graph, .dispatch = dispatch, .node_meta = plan.node_meta };
+    }
+    return null;
 }
 
 fn swapByComponent(world: *World, gpa: Allocator, comptime Comp: type, destroyFn: *const fn (*World, Allocator, EntityID) anyerror!void) !void {
@@ -275,6 +394,7 @@ fn collectBackPhases(world: *World, gpa: Allocator, out: *std.ArrayListUnmanaged
                 .order = phase.order,
                 .after_phase = phase.after_phase,
                 .needs_barrier = phase.needs_barrier,
+                .fixed_hz = phase.fixed_hz,
             });
         }
     }
@@ -461,16 +581,28 @@ test "entity_pipeline: builds Graph from PLAN_BACK, runs on ThreadManager, and s
         .priority = .critical,
     });
 
-    const graph = try buildGraph(&world, gpa);
-    try attachGraph(&world, gpa, pipe, graph);
+    // Используем новый единый план API
+    const plan = try buildPlan(&world, gpa);
+    try attachPlan(&world, gpa, pipe, plan);
     try swapPlan(&world, gpa);
 
     var tm: threads.ThreadManager = .empty;
     try tm.init(gpa, io, 2);
     defer tm.deinit(gpa, io);
 
-    const graph_id = world.registry.getIdByName(@typeName(Graph)).?;
-    try tm.run(gpa, io, world.getComponent(Graph, pipe, graph_id).?);
+    // Получаем план
+    const plan_ref = getPlan(&world, pipe) orelse {
+        try std.testing.expect(false); // план должен существовать
+        unreachable;
+    };
+    const graph = plan_ref.graph;
+    const dispatch = plan_ref.dispatch orelse {
+        try std.testing.expect(false); // диспетчер должен существовать
+        unreachable;
+    };
+    dispatch.dt = 1.0 / 60.0;
+
+    try tm.run(gpa, io, graph);
 
     // Конфликт write -> read и after_phase держат порядок вопреки priority
     try std.testing.expectEqual(@as(u32, 0), log_state.write_at.load(.acquire));
@@ -479,11 +611,13 @@ test "entity_pipeline: builds Graph from PLAN_BACK, runs on ThreadManager, and s
 
     // Снимаем back у s_write: после swapPlan осиротевшая сущность удаляется
     try entity_system.retireFromBack(&world, s_write);
-    try attachGraph(&world, gpa, pipe, try buildGraph(&world, gpa));
+    // Перестраиваем план
+    const new_plan = try buildPlan(&world, gpa);
+    try attachPlan(&world, gpa, pipe, new_plan);
     try swapPlan(&world, gpa);
     try std.testing.expect(!world.isAlive(s_write));
 
-    deinitGraph(&world, gpa, pipe);
+    deinitPlan(&world, gpa, pipe);
     try entity_system.destroySystem(&world, gpa, s_read);
     try entity_system.destroySystem(&world, gpa, s_late);
     try entity_system.destroyPhase(&world, gpa, p_update);
@@ -542,16 +676,27 @@ test "entity_pipeline: query_callback filters with and without components" {
         .without_components = &.{frozen_id},
     });
 
-    try attachPlan(&world, gpa, pipe, try buildPlan(&world, gpa));
+    // Используем новый единый план API
+    const plan = try buildPlan(&world, gpa);
+    try attachPlan(&world, gpa, pipe, plan);
     try swapPlan(&world, gpa);
-    qd.setDispatchDt(&world, pipe, 0.5);
+    // Устанавливаем dt для диспетчера
+    const plan_ref = getPlan(&world, pipe) orelse {
+        try std.testing.expect(false); // план должен существовать
+        unreachable;
+    };
+    const dispatch = plan_ref.dispatch orelse {
+        try std.testing.expect(false); // диспетчер должен существовать
+        unreachable;
+    };
+    dispatch.dt = 0.5;
 
     var tm: threads.ThreadManager = .empty;
     try tm.init(gpa, io, 2);
     defer tm.deinit(gpa, io);
 
-    const graph_id = world.registry.getIdByName(@typeName(Graph)).?;
-    try tm.run(gpa, io, world.getComponent(Graph, pipe, graph_id).?);
+    const graph = plan_ref.graph;
+    try tm.run(gpa, io, graph);
 
     try std.testing.expectEqual(@as(f32, 6.0), world.getComponent(Pos, e_moving, pos_id).?.x);
     try std.testing.expectEqual(@as(f32, 1.0), world.getComponent(Pos, e_frozen, pos_id).?.x);
@@ -562,3 +707,5 @@ test "entity_pipeline: query_callback filters with and without components" {
     try entity_system.destroyPhase(&world, gpa, phase);
     try entity_system.destroyPipeline(&world, gpa, pipe);
 }
+
+

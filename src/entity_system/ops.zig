@@ -37,6 +37,8 @@ pub const PhaseDesc = struct {
     needs_barrier: bool = false,
     /// Сущность-владелец фазы.
     owner: EntityID = .empty,
+    /// Фиксированная частота обновления в Гц (0 = переменная фаза, выполняется раз в кадр).
+    fixed_hz: f32 = 0,
 };
 
 /// Описание создаваемой сущности-системы.
@@ -93,6 +95,7 @@ pub fn createPhase(world: *World, gpa: Allocator, desc: PhaseDesc) !EntityID {
         .after_phase = after,
         .needs_barrier = desc.needs_barrier,
         .owner = desc.owner,
+        .fixed_hz = desc.fixed_hz,
     });
     try world.setTagMask(entity, PLAN_BACK);
     return entity;
@@ -285,6 +288,7 @@ test "entity_system: component deinit resets state and rejects empty names" {
         .after_phase = try gpa.dupe(u8, "Physics"),
         .needs_barrier = false,
         .owner = .empty,
+        .fixed_hz = 0,
     };
     phase.deinit(gpa);
     try std.testing.expectEqual(@as(usize, 0), phase.name.len);

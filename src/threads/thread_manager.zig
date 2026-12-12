@@ -25,7 +25,8 @@ const LaneMasks = struct {
     };
 };
 
-const ActiveRun = struct {
+/// Контекст запуска графа (публично для кастомных раннеров).
+pub const ActiveRun = struct {
     graph: *Graph,
     any: LaneMasks,
     main: LaneMasks,
@@ -58,7 +59,8 @@ const RunScratch = struct {
         self.* = .empty;
     }
 
-    fn ensure(self: *Self, gpa: Allocator, total_workers: usize, word_count: usize) Allocator.Error!void {
+    /// Гарантирует, что scratch буферы достаточно велики (публично для кастомных раннеров).
+pub fn ensure(self: *Self, gpa: Allocator, total_workers: usize, word_count: usize) Allocator.Error!void {
         if (self.word_cap < word_count or self.fixed.len != total_workers) {
             self.deinit(gpa);
             self.any = try initLaneMasks(gpa, word_count);
@@ -102,6 +104,11 @@ pub const ThreadManager = struct {
     generation: u64,
     stopping: bool,
     scratch: RunScratch,
+
+    /// Возвращает ссылку на scratch буфер для кастомных раннеров.
+    pub fn scratchPtr(self: *Self) *RunScratch {
+        return &self.scratch;
+    }
 
     /// Пустой неинициализированный менеджер потоков.
     pub const empty: Self = .{
@@ -281,7 +288,8 @@ fn clearReadyBit(lane: *LaneMasks, prio: usize, node_idx: u32) void {
     _ = lane.buckets[prio].words[word_idx].fetchAnd(~bit, .release);
 }
 
-fn activateNode(active: *ActiveRun, node_idx: u32) void {
+/// Активирует узел для исполнения (публично для кастомных раннеров).
+pub fn activateNode(active: *ActiveRun, node_idx: u32) void {
     const node = active.graph.nodes[node_idx];
     if (node.chunk_count == 0) {
         finishNode(active, node_idx);
@@ -290,7 +298,8 @@ fn activateNode(active: *ActiveRun, node_idx: u32) void {
     setReadyBit(laneForNode(active, node_idx), @intFromEnum(node.priority), node_idx);
 }
 
-fn finishNode(active: *ActiveRun, node_idx: u32) void {
+/// Завершает узел и разблокирует следующие (публично для кастомных раннеров).
+pub fn finishNode(active: *ActiveRun, node_idx: u32) void {
     const graph = active.graph;
     const node = graph.nodes[node_idx];
 
@@ -306,7 +315,8 @@ fn finishNode(active: *ActiveRun, node_idx: u32) void {
     assert(left > 0);
 }
 
-fn stepWorker(active: *ActiveRun, worker_index: u32) bool {
+/// Выполняет один чанк работы (публично для кастомных раннеров).
+pub fn stepWorker(active: *ActiveRun, worker_index: u32) bool {
     if (worker_index == 0) {
         if (tryPickFromLane(active, &active.main, 0)) |node_idx| {
             runNodeChunk(active, node_idx, 0);

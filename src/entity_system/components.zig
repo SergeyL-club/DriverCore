@@ -36,6 +36,8 @@ pub const PhaseComp = struct {
     after_phase: []const u8,
     needs_barrier: bool,
     owner: EntityID,
+    /// Фиксированная частота обновления в Гц (0 = переменная фаза, выполняется раз в кадр).
+    fixed_hz: f32,
 
     /// Пустой компонент фазы.
     pub const empty: Self = .{
@@ -44,6 +46,7 @@ pub const PhaseComp = struct {
         .after_phase = "",
         .needs_barrier = false,
         .owner = .empty,
+        .fixed_hz = 0,
     };
 
     /// Освобождает владеющие строки фазы.
@@ -131,6 +134,7 @@ test "PhaseComp: empty defaults and deinit reset" {
         .after_phase = try gpa.dupe(u8, "Input"),
         .needs_barrier = true,
         .owner = .empty,
+        .fixed_hz = 0,
     };
     phase.deinit(gpa);
 

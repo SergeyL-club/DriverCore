@@ -9,7 +9,13 @@ pub const NodeState = graph.NodeState;
 pub const Priority = graph.Priority;
 pub const TaskFn = graph.TaskFn;
 
-pub const ThreadManager = @import("thread_manager.zig").ThreadManager;
+const thread_manager = @import("thread_manager.zig");
+pub const ThreadManager = thread_manager.ThreadManager;
+pub const activateNode = thread_manager.activateNode;
+pub const finishNode = thread_manager.finishNode;
+pub const ActiveRun = thread_manager.ActiveRun;
+pub const RunScratch = thread_manager.RunScratch;
+pub const stepWorker = thread_manager.stepWorker;
 
 test {
     _ = @import("graph.zig");

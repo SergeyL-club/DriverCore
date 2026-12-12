@@ -1,5 +1,6 @@
 const build = @import("pipeline_build.zig");
 pub const BuiltPlan = build.BuiltPlan;
+pub const PlanRef = build.PlanRef;
 pub const buildGraph = build.buildGraph;
 pub const buildPlan = build.buildPlan;
 pub const attachGraph = build.attachGraph;
@@ -7,6 +8,8 @@ pub const attachPlan = build.attachPlan;
 pub const deinitGraph = build.deinitGraph;
 pub const deinitPlan = build.deinitPlan;
 pub const swapPlan = build.swapPlan;
+pub const getPlan = build.getPlan;
+pub const NodeMeta = build.NodeMeta;
 
 const query_dispatch = @import("query_dispatch.zig");
 pub const initBinding = query_dispatch.initBinding;

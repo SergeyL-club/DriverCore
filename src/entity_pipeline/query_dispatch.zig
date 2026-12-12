@@ -228,7 +228,8 @@ test "query_dispatch: refreshDispatchPages signals rebuild when page count chang
     });
 
     const build = @import("pipeline_build.zig");
-    try build.attachPlan(&world, gpa, pipe, try build.buildPlan(&world, gpa));
+    const plan = try build.buildPlan(&world, gpa);
+    try build.attachPlan(&world, gpa, pipe, plan);
     try build.swapPlan(&world, gpa);
 
     const e1 = try world.spawn(gpa);

@@ -20,6 +20,8 @@ pub const PhaseEntry = extern struct {
     order: i32,
     after_phase: SliceViewConst(u8),
     needs_barrier: bool,
+    /// Фиксированная частота обновления в Гц (0 = переменная фаза, выполняется раз в кадр).
+    fixed_hz: f32,
 
     /// Пустое описание фазы.
     pub const empty: Self = .{
@@ -27,6 +29,7 @@ pub const PhaseEntry = extern struct {
         .order = 0,
         .after_phase = .empty,
         .needs_barrier = false,
+        .fixed_hz = 0,
     };
 };
 
@@ -38,6 +41,8 @@ pub const PhaseOpts = struct {
     order: i32 = 0,
     after: []const u8 = "",
     needs_barrier: bool = false,
+    /// Фиксированная частота обновления в Гц (0 = переменная фаза, выполняется раз в кадр).
+    fixed_hz: f32 = 0,
 };
 
 /// Декларация одной фазы.
@@ -64,6 +69,7 @@ pub fn PhaseSchema(comptime specs: []const PhaseSpec) type {
                     .order = spec.opts.order,
                     .after_phase = .sliceOf(spec.opts.after),
                     .needs_barrier = spec.opts.needs_barrier,
+                    .fixed_hz = spec.opts.fixed_hz,
                 };
             }
             return true;
